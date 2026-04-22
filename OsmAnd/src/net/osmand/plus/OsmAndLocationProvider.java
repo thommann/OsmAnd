@@ -3,7 +3,6 @@ package net.osmand.plus;
 import static android.content.Context.LOCATION_SERVICE;
 import static android.location.LocationManager.GPS_PROVIDER;
 import static android.location.LocationManager.NETWORK_PROVIDER;
-
 import static net.osmand.plus.simulation.SimulationProvider.isTunnelLocationSimulated;
 
 import android.Manifest;
@@ -89,7 +88,7 @@ public class OsmAndLocationProvider implements SensorEventListener {
 	private static final long START_LOCATION_SIMULATION_DELAY = 2000;
 	private static final int UPCOMING_TUNNEL_DISTANCE = 250;
 
-	public  static final float ACCURACY_FOR_GPX_AND_ROUTING = 50;
+	public static final float ACCURACY_FOR_GPX_AND_ROUTING = 50;
 
 	public static final int NOT_SWITCH_TO_NETWORK_WHEN_GPS_LOST_MS = 12000;
 
@@ -193,9 +192,15 @@ public class OsmAndLocationProvider implements SensorEventListener {
 						net.osmand.Location location = null;
 						if (!locations.isEmpty()) {
 							location = locations.get(locations.size() - 1);
+							if (PluginsHelper.isDevelopment()) {
+								LOG.info("Received GPS location from helper: Lat=" + location.getLatitude() + ", Lon=" + location.getLongitude());
+							}
 							if (useOnlyGPS() && location.hasAccuracy() &&
 									location.getAccuracy() > ACCURACY_FOR_GPX_AND_ROUTING) {
 								// fused provider could return network locations
+								if (PluginsHelper.isDevelopment()) {
+									LOG.warn("GPS location ignored due to low accuracy: " + location.getAccuracy());
+								}
 								return;
 							}
 							lastTimeGPSLocationFixed = System.currentTimeMillis();
@@ -207,8 +212,14 @@ public class OsmAndLocationProvider implements SensorEventListener {
 				});
 			} catch (SecurityException e) {
 				// Location service permission not granted
+				if (PluginsHelper.isDevelopment()) {
+					LOG.debug("Location service permission not granted", e);
+				}
 			} catch (IllegalArgumentException e) {
 				// GPS location provider not available
+				if (PluginsHelper.isDevelopment()) {
+					LOG.debug("GPS location provider not available", e);
+				}
 			}
 			// try to always ask for network provide : it is faster way to find location
 			if (locationServiceHelper.isNetworkLocationUpdatesSupported()) {
@@ -216,15 +227,25 @@ public class OsmAndLocationProvider implements SensorEventListener {
 					@Override
 					public void onLocationResult(@NonNull List<net.osmand.Location> locations) {
 						if (!locations.isEmpty() && !useOnlyGPS() && !locationSimulation.isRouteAnimating()) {
- 							setLocation(locations.get(locations.size() - 1));
+							if (PluginsHelper.isDevelopment()) {
+								LOG.info("Received Network location from helper: Lat=" + locations.get(locations.size() - 1).getLatitude() + ", Lon=" + locations.get(locations.size() - 1).getLongitude());
+							}
+							setLocation(locations.get(locations.size() - 1));
 						}
 					}
 				});
+			}
+		} else {
+			if (PluginsHelper.isDevelopment()) {
+				LOG.warn("Cannot resume updates: Location permission is NOT available.");
 			}
 		}
 	}
 
 	public void redownloadAGPS() {
+		if (PluginsHelper.isDevelopment()) {
+			LOG.info("Attempting to redownload AGPS data...");
+		}
 		try {
 			LocationManager service = (LocationManager) app.getSystemService(LOCATION_SERVICE);
 			// Issue 6410: Test not forcing cold start here
@@ -233,7 +254,13 @@ public class OsmAndLocationProvider implements SensorEventListener {
 			service.sendExtraCommand(GPS_PROVIDER, "force_xtra_injection", bundle);
 			service.sendExtraCommand(GPS_PROVIDER, "force_time_injection", bundle);
 			app.getSettings().AGPS_DATA_LAST_TIME_DOWNLOADED.set(System.currentTimeMillis());
+			if (PluginsHelper.isDevelopment()) {
+				LOG.info("AGPS data redownload commands sent successfully.");
+			}
 		} catch (Exception e) {
+			if (PluginsHelper.isDevelopment()) {
+				LOG.debug("Exception while redownloading AGPS", e);
+			}
 			app.getSettings().AGPS_DATA_LAST_TIME_DOWNLOADED.set(0L);
 		}
 	}
@@ -243,6 +270,13 @@ public class OsmAndLocationProvider implements SensorEventListener {
 		if (hasFineLocationPermission(app)) {
 			gpsStatusListener = new GpsStatusListener(gpsInfo);
 			service.registerGnssStatusCallback(gpsStatusListener, null);
+			if (PluginsHelper.isDevelopment()) {
+				LOG.info("GNSS Status Callback registered successfully.");
+			}
+		} else {
+			if (PluginsHelper.isDevelopment()) {
+				LOG.warn("Failed to register GNSS Status Callback: Missing FINE_LOCATION permission.");
+			}
 		}
 	}
 
@@ -277,6 +311,9 @@ public class OsmAndLocationProvider implements SensorEventListener {
 
 	private void addLocationSourceListener() {
 		locationSourceListener = change -> {
+			if (PluginsHelper.isDevelopment()) {
+				LOG.info("Location Source changed in settings. Reinitializing helpers...");
+			}
 			pauseAllUpdates();
 			locationServiceHelper = app.createLocationServiceHelper();
 			resumeAllUpdates();
@@ -290,6 +327,9 @@ public class OsmAndLocationProvider implements SensorEventListener {
 			LocationCallback callback = locationListener == null ? null : new LocationCallback() {
 				@Override
 				public void onLocationResult(@NonNull List<net.osmand.Location> locations) {
+					if (PluginsHelper.isDevelopment()) {
+						LOG.info("getFirstTimeRunDefaultLocation callback received locations. Empty? " + locations.isEmpty());
+					}
 					locationListener.updateLocation(locations.isEmpty() ? null : locations.get(0));
 				}
 			};
@@ -543,10 +583,16 @@ public class OsmAndLocationProvider implements SensorEventListener {
 			locationServiceHelper.removeLocationUpdates();
 		} catch (SecurityException e) {
 			// Location service permission not granted
+			if (PluginsHelper.isDevelopment()) {
+				LOG.debug("Location service permission not granted during stopLocationRequests", e);
+			}
 		}
 	}
 
 	public void pauseAllUpdates() {
+		if (PluginsHelper.isDevelopment()) {
+			LOG.info("Pausing all location updates...");
+		}
 		stopLocationRequests();
 		registerOrUnregisterCompassListener(false);
 	}
@@ -661,6 +707,9 @@ public class OsmAndLocationProvider implements SensorEventListener {
 	}
 
 	public void setLocationFromService(net.osmand.Location location) {
+		if (PluginsHelper.isDevelopment()) {
+			LOG.info("setLocationFromService triggered. Source: " + (location != null ? location.getProvider() : "null"));
+		}
 		if (locationSimulation.isRouteAnimating() || shouldIgnoreLocation(location)) {
 			return;
 		}
@@ -694,6 +743,9 @@ public class OsmAndLocationProvider implements SensorEventListener {
 	}
 
 	private void setLocation(@Nullable net.osmand.Location location) {
+		if (PluginsHelper.isDevelopment()) {
+			LOG.info("Internal setLocation triggered. Source: " + (location != null ? location.getProvider() : "null"));
+		}
 		if (shouldIgnoreLocation(location)) {
 			return;
 		}
@@ -809,6 +861,9 @@ public class OsmAndLocationProvider implements SensorEventListener {
 			int counter = locationRequestsCounter.incrementAndGet();
 			if (counter >= REQUESTS_BEFORE_CHECK_LOCATION && locationRequestsCounter.compareAndSet(counter, 0)) {
 				if (System.currentTimeMillis() - lastTimeLocationFixed > LOCATION_TIMEOUT_TO_BE_STALE) {
+					if (PluginsHelper.isDevelopment()) {
+						LOG.info("Location timed out and is considered stale. Nullifying location.");
+					}
 					location = null;
 				}
 			}
@@ -875,7 +930,10 @@ public class OsmAndLocationProvider implements SensorEventListener {
 		try {
 			LocationManager manager = (LocationManager) app.getSystemService(LOCATION_SERVICE);
 			return manager.isProviderEnabled(GPS_PROVIDER);
-		} catch (Exception ignored) {
+		} catch (Exception e) {
+			if (PluginsHelper.isDevelopment()) {
+				LOG.debug("Exception in isGPSEnabled", e);
+			}
 		}
 		return false;
 	}
@@ -884,7 +942,10 @@ public class OsmAndLocationProvider implements SensorEventListener {
 		try {
 			LocationManager manager = (LocationManager) app.getSystemService(LOCATION_SERVICE);
 			return manager.isProviderEnabled(NETWORK_PROVIDER);
-		} catch (Exception ignored) {
+		} catch (Exception e) {
+			if (PluginsHelper.isDevelopment()) {
+				LOG.debug("Exception in isNetworkEnabled", e);
+			}
 		}
 		return false;
 	}
